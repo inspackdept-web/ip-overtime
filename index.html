@@ -2982,10 +2982,22 @@
       const select = document.getElementById('inputEmployee');
       select.innerHTML = '<option value="" disabled selected>-- Pilih Nama Anda --</option>';
 
-      list.forEach(emp => {
+      const eligible = (list || [])
+        .map(emp => ({
+          emp,
+          meta: typeof parsePositionMeta === 'function' ? parsePositionMeta(emp.department) : null
+        }))
         // Posisi Shift Leader, Supervisor & Specialist tidak melakukan lembur -> sembunyikan dari dropdown Form Pengajuan Lembur
-        const meta = typeof parsePositionMeta === 'function' ? parsePositionMeta(emp.department) : null;
-        if (meta && (meta.role === 'backup' || meta.role === 'spv' || meta.role === 'spec')) return;
+        .filter(({ meta }) => !(meta && (meta.role === 'backup' || meta.role === 'spv' || meta.role === 'spec')))
+        // Urutkan: Inspection Shift A, B, C, D -> DW -> Packaging Shift A, B, C, D, DW -> lainnya (tie-break abjad nama)
+        .sort((a, b) => {
+          const oa = (a.meta && typeof a.meta.order === 'number') ? a.meta.order : 99;
+          const ob = (b.meta && typeof b.meta.order === 'number') ? b.meta.order : 99;
+          if (oa !== ob) return oa - ob;
+          return String(a.emp.name || '').localeCompare(String(b.emp.name || ''), 'id');
+        });
+
+      eligible.forEach(({ emp }) => {
         const opt = document.createElement('option');
         opt.value = emp.name;
         opt.textContent = `${emp.name} (${emp.department || 'IP Section'})`;
