@@ -2983,9 +2983,9 @@
       select.innerHTML = '<option value="" disabled selected>-- Pilih Nama Anda --</option>';
 
       list.forEach(emp => {
-        // Posisi Shift Leader & Supervisor tidak melakukan lembur -> sembunyikan dari dropdown Form Pengajuan Lembur
+        // Posisi Shift Leader, Supervisor & Specialist tidak melakukan lembur -> sembunyikan dari dropdown Form Pengajuan Lembur
         const meta = typeof parsePositionMeta === 'function' ? parsePositionMeta(emp.department) : null;
-        if (meta && (meta.role === 'backup' || meta.role === 'spv')) return;
+        if (meta && (meta.role === 'backup' || meta.role === 'spv' || meta.role === 'spec')) return;
         const opt = document.createElement('option');
         opt.value = emp.name;
         opt.textContent = `${emp.name} (${emp.department || 'IP Section'})`;
@@ -4532,8 +4532,8 @@
         // Hanya cek bulan yang data pengajuannya ikut dimuat (prev, current, next) agar data historis tidak false-positive
         if (!loadedPrefixes.some(p => dateStr.startsWith(p))) return;
         const emp = schedState.employees.find(e => e.name === empName) || null;
-        // Skip Leader/Backup & jadwal normal tanpa jam lembur bersih
-        if (emp && emp.role === 'backup') return;
+        // Skip Leader/Backup, Supervisor, Specialist & jadwal normal tanpa jam lembur bersih
+        if (emp && (emp.role === 'backup' || emp.role === 'spv' || emp.role === 'spec')) return;
         const net = computeNetOvertimeFromCell(emp, dateStr, val);
         if (!net || net.hours <= 0) return;
         if (findSubmissionForCell(empName, dateStr)) return;
