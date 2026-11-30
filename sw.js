@@ -3,7 +3,7 @@
  * - Panggilan API (Apps Script) selalu langsung ke jaringan, tidak pernah di-cache
  * Naikkan VERSION setiap kali index.html diubah supaya semua HP mengambil versi baru.
  */
-const VERSION = 'ip-overtime-v42';
+const VERSION = 'ip-overtime-v43';
 const SHELL = [
   './',
   './index.html',

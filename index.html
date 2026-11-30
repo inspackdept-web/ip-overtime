@@ -4597,14 +4597,18 @@
       return { dates, y0, m0, d0, y1, m1, d1, y2, m2, d2 };
     }
 
-    function renderRosterBox() {
+    function renderRosterBox(viewYear, viewMonth) {
       const wrap = document.getElementById('rosterBoxContainer');
       const mLabel = document.getElementById('rosterMonthLabel');
       const badge = document.getElementById('rosterYearBadge');
       const hBox = document.getElementById('monthHolidaysBox');
       if (!wrap) return;
 
-      const year = schedState.year, month = schedState.month;
+      const year = viewYear || schedState.year;
+      const month = viewMonth || schedState.month;
+      schedState.rosterViewYear = year;
+      schedState.rosterViewMonth = month;
+
       const mName = monthNames[month - 1].toUpperCase();
       if (mLabel) mLabel.textContent = `${mName} ${year}`;
       if (badge) {
@@ -4616,25 +4620,32 @@
 
       const todayStr = getTodayYMD();
       const dim = new Date(year, month, 0).getDate();
-      const buckets = Array.from({ length: 12 }, () => []);
+      const firstRowIdx = getRosterForDate(toYMD(year, month, 1)).rowIdx;
+      const numCols = 4;
+      const grid = Array.from({ length: 12 }, () => Array(numCols).fill(null));
       const monthHols = [];
       for (let d = 1; d <= dim; d++) {
         const ds = toYMD(year, month, d);
         const rst = getRosterForDate(ds);
         const dow = new Date(year, month - 1, d).getDay();
         const wknd = (dow === 0 || dow === 6);
-        buckets[rst.rowIdx].push({ d, ds, hol: rst.holidayName, wknd, isToday: ds === todayStr });
+        const pos = firstRowIdx + (d - 1);
+        const colIdx = Math.floor(pos / 12);
+        if (colIdx < numCols) {
+          grid[rst.rowIdx][colIdx] = { d, ds, hol: rst.holidayName, wknd, isToday: ds === todayStr };
+        }
         if (rst.holidayName) monthHols.push({ d, name: rst.holidayName, ds });
       }
 
+      const colHeaders = ['I', 'II', 'III', 'IV'];
       const rowsHtml = CYCLE_12.map((sh, ri) => {
         const shCells = sh.map((g, ci) =>
           `<td class="${ci === 3 ? 'bg-slate-100/80 dark:bg-white/5' : ''} font-extrabold py-1" style="color:${SHIFT_GROUP_COLOR[g]}">${g}</td>`
         ).join('');
-        const dCells = [0, 1, 2].map(ci => {
-          const item = buckets[ri][ci];
+        const dCells = [0, 1, 2, 3].map(ci => {
+          const item = grid[ri][ci];
           if (!item) return `<td class="py-1"></td>`;
-          let cls = 'inline-flex items-center justify-center min-w-[22px] h-5 px-1 rounded-md font-extrabold text-[11px] ';
+          let cls = 'inline-flex items-center justify-center min-w-[20px] h-5 px-1 rounded-md font-extrabold text-[11px] ';
           let title = '';
           if (item.hol) {
             cls += 'rose-pill-hol';
@@ -4654,11 +4665,11 @@
         <thead>
           <tr class="bg-slate-100 dark:bg-dark-850 text-[10px] font-extrabold uppercase text-slate-600 dark:text-slate-300">
             <th colspan="4">SHIFT</th>
-            <th colspan="3">${mName}</th>
+            <th colspan="${numCols}">${mName}</th>
           </tr>
           <tr class="bg-slate-50 dark:bg-dark-900 text-[9.5px] font-bold text-slate-500 dark:text-slate-400">
             <th>07-15</th><th>15-23</th><th>23-07</th><th>OFF</th>
-            <th>I</th><th>II</th><th>III</th>
+            ${colHeaders.map(h => `<th>${h}</th>`).join('')}
           </tr>
         </thead>
         <tbody>${rowsHtml}</tbody>
@@ -4882,11 +4893,30 @@
     }
 
     let ccScrollTimer = null;
+    function syncRosterToVisibleDates(vis) {
+      if (!vis || !vis.length) return;
+      const counts = {};
+      vis.forEach(ds => {
+        const ym = ds.slice(0, 7);
+        counts[ym] = (counts[ym] || 0) + 1;
+      });
+      const midYm = vis[Math.floor(vis.length / 2)].slice(0, 7);
+      let bestYm = midYm, bestCnt = counts[midYm] || 0;
+      Object.entries(counts).forEach(([ym, cnt]) => {
+        if (cnt > bestCnt) { bestYm = ym; bestCnt = cnt; }
+      });
+      const [vy, vm] = bestYm.split('-').map(Number);
+      if (vy && vm && (vy !== schedState.rosterViewYear || vm !== schedState.rosterViewMonth)) {
+        renderRosterBox(vy, vm);
+      }
+    }
+
     function onSchedHorizontalScroll() {
       if (ccScrollTimer) clearTimeout(ccScrollTimer);
       ccScrollTimer = setTimeout(() => {
         const vis = getVisibleDateColumns();
         if (vis.length) {
+          syncRosterToVisibleDates(vis);
           const leftDate = vis[0];
           const newKey = getShiftFormationKey(leftDate);
           if (newKey !== schedState.activeFormationKey) {
@@ -6014,38 +6044,42 @@
 
       const topY = pad + bannerH + 14;
 
-      // Kiri: Shift Roster LENGKAP (07-15, 15-23, 23-07, OFF + Tanggal I, II, III bulan aktif)
+      // Kiri: Shift Roster LENGKAP (07-15, 15-23, 23-07, OFF + Tanggal I, II, III, IV bulan aktif)
       const [sy, sm] = startDate.split('-').map(Number);
       const smName = monthNames[sm - 1].toUpperCase();
       const sDim = new Date(sy, sm, 0).getDate();
       const todayYmd = getTodayYMD();
-      const buckets = Array.from({ length: 12 }, () => []);
+      const firstRIdx = getRosterForDate(toYMD(sy, sm, 1)).rowIdx;
+      const rGrid = Array.from({ length: 12 }, () => [null, null, null, null]);
       for (let d = 1; d <= sDim; d++) {
         const ds = toYMD(sy, sm, d);
         const rst = getRosterForDate(ds);
         const dow = new Date(sy, sm - 1, d).getDay();
-        buckets[rst.rowIdx].push({ d, ds, hol: !!rst.holidayName, wknd: dow === 0 || dow === 6, isToday: ds === todayYmd });
+        const cIdx = Math.floor((firstRIdx + d - 1) / 12);
+        if (cIdx < 4) {
+          rGrid[rst.rowIdx][cIdx] = { d, ds, hol: !!rst.holidayName, wknd: dow === 0 || dow === 6, isToday: ds === todayYmd };
+        }
       }
 
-      const rColW = rosterW / 7;
+      const rColW = rosterW / 8;
       // Baris header 1: SHIFT | BULAN
       ctx.fillStyle = '#1E293B';
       ctx.fillRect(pad, topY, rColW * 4, 24);
       ctx.fillStyle = '#312E81';
-      ctx.fillRect(pad + rColW * 4, topY, rColW * 3, 24);
+      ctx.fillRect(pad + rColW * 4, topY, rColW * 4, 24);
       ctx.fillStyle = '#FFFFFF';
       ctx.font = '800 10px Arial, sans-serif';
       ctx.fillText('SHIFT', pad + rColW * 2, topY + 15);
-      ctx.fillText(`${smName} ${sy}`, pad + rColW * 5.5, topY + 15);
+      ctx.fillText(`${smName} ${sy}`, pad + rColW * 6, topY + 15);
 
-      // Baris header 2: 07-15, 15-23, 23-07, OFF, I, II, III
+      // Baris header 2: 07-15, 15-23, 23-07, OFF, I, II, III, IV
       ctx.fillStyle = '#E2E8F0';
       ctx.fillRect(pad, topY + 24, rosterW, 22);
       ctx.strokeStyle = '#CBD5E1';
       ctx.strokeRect(pad, topY + 24, rosterW, 22);
       ctx.fillStyle = '#334155';
       ctx.font = '800 9px Arial, sans-serif';
-      ['07-15','15-23','23-07','OFF','I','II','III'].forEach((h, i) => {
+      ['07-15','15-23','23-07','OFF','I','II','III','IV'].forEach((h, i) => {
         ctx.fillText(h, pad + i * rColW + rColW / 2, topY + 38);
       });
 
@@ -6066,25 +6100,25 @@
           ctx.font = '800 11px Arial, sans-serif';
           ctx.fillText(v, cx + rColW / 2, y + 16);
         });
-        // 3 kolom Tanggal (I, II, III)
-        [0, 1, 2].forEach(ci => {
+        // 4 kolom Tanggal (I, II, III, IV)
+        [0, 1, 2, 3].forEach(ci => {
           const cx = pad + (4 + ci) * rColW;
           ctx.strokeStyle = '#CBD5E1';
           ctx.strokeRect(cx, y, rColW, 24);
-          const item = buckets[i][ci];
+          const item = rGrid[i][ci];
           if (!item) return;
           if (item.hol || item.wknd) {
             ctx.fillStyle = item.hol ? '#FFE4E6' : '#FFF1F2';
-            ctx.fillRect(cx + 3, y + 3, rColW - 6, 18);
+            ctx.fillRect(cx + 2, y + 3, rColW - 4, 18);
           }
           if (item.isToday) {
             ctx.strokeStyle = '#4F46E5';
             ctx.lineWidth = 1.6;
-            ctx.strokeRect(cx + 3, y + 3, rColW - 6, 18);
+            ctx.strokeRect(cx + 2, y + 3, rColW - 4, 18);
             ctx.lineWidth = 1;
           }
           ctx.fillStyle = (item.hol || item.wknd) ? '#BE123C' : '#0F172A';
-          ctx.font = '800 10.5px Arial, sans-serif';
+          ctx.font = '800 10px Arial, sans-serif';
           ctx.fillText(String(item.d), cx + rColW / 2, y + 16);
         });
       }
