@@ -4025,15 +4025,29 @@
 
     function getOffDayStatus(dateStr, grp) {
       const rst = getRosterForDate(dateStr);
-      if (rst.off !== grp) return { isOff: false, canCallIn: true, label: '' };
+      if (rst.off !== grp) return { isOff: false, canCallIn: true, nextIsPagiFirst: false, label: '' };
       const prev = getRosterForDate(addDaysYMD(dateStr, -1));
+      const next = getRosterForDate(addDaysYMD(dateStr, 1));
+      const nextIsPagiFirst = (next.pagi === grp);
       if (prev.malam === grp) {
-        return { isOff: true, canCallIn: false, label: 'Libur ke-1 pasca Malam (Wajib Istirahat)' };
+        return { isOff: true, canCallIn: false, nextIsPagiFirst, label: 'Libur ke-1 pasca Malam (Wajib Istirahat)' };
+      }
+      if (nextIsPagiFirst) {
+        return { isOff: true, canCallIn: true, nextIsPagiFirst: true, label: 'Libur sebelum Pagi-1 (Maks. s/d 23:00 — dilarang 19-07)' };
       }
       if (prev.off === grp) {
-        return { isOff: true, canCallIn: true, label: 'Libur ke-2 pasca Malam (Bisa Dipanggil)' };
+        return { isOff: true, canCallIn: true, nextIsPagiFirst: false, label: 'Libur ke-2 pasca Malam (Bisa Dipanggil)' };
       }
-      return { isOff: true, canCallIn: true, label: 'Libur pasca Sore (Bisa Dipanggil)' };
+      return { isOff: true, canCallIn: true, nextIsPagiFirst: false, label: 'Libur pasca Sore (Bisa Dipanggil)' };
+    }
+
+    function isSpanPast2300(val) {
+      const m = String(val || '').trim().match(/^(\d{1,2})[\.:](\d{2})\s*-\s*(\d{1,2})[\.:](\d{2})$/);
+      if (!m) return false;
+      const sMin = parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
+      const eMin = parseInt(m[3], 10) * 60 + parseInt(m[4], 10);
+      // Lewat tengah malam (mis. 19.00 - 07.00 / 23.00 - 07.00) atau selesai setelah 23:00
+      return eMin <= sMin || eMin > 23 * 60;
     }
 
     function parsePositionMeta(deptRaw) {
@@ -5168,11 +5182,27 @@
       const curTask = schedState.tasks[key] || '';
       const sub = findSubmissionForCell(empName, dateStr);
       const swOnDate = getSwapForEmpOnDate(empName, dateStr);
+      const empObj = (schedState.employees || []).find(e => e.name === empName) || null;
+      const empEffMeta = empObj ? getEmpMetaForDate(empObj, dateStr) : null;
+      const empOffStatus = (empEffMeta && ['A','B','C','D'].includes(empEffMeta.rosterGroup))
+        ? getOffDayStatus(dateStr, empEffMeta.rosterGroup)
+        : { isOff: false, nextIsPagiFirst: false };
+      const limit23 = empOffStatus.isOff && empOffStatus.nextIsPagiFirst;
       const taskOpts = '<option value="">-- Tidak ada tugas (Kosong) --</option>' +
         TASK_OPTIONS.map(t => `<option value="${t}" ${curTask === t ? 'selected' : ''}>${t}</option>`).join('');
 
+      const quickButtonsHtml = limit23 ? `
+              <button type="button" onclick="document.getElementById('editCellVal').value='07.00 - 15.00'" class="py-2 px-2.5 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-xs font-extrabold border border-emerald-500/25">07.00 - 15.00</button>
+              <button type="button" onclick="document.getElementById('editCellVal').value='07.00 - 19.00'" class="py-2 px-2.5 rounded-xl bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 text-xs font-extrabold border border-indigo-500/25">07.00 - 19.00</button>
+              <button type="button" onclick="document.getElementById('editCellVal').value='15.00 - 23.00'" class="py-2 px-2.5 rounded-xl bg-sky-500/10 hover:bg-sky-500/20 text-sky-700 dark:text-sky-300 text-xs font-extrabold border border-sky-500/25">15.00 - 23.00</button>` : `
+              <button type="button" onclick="document.getElementById('editCellVal').value='07.00 - 19.00'" class="py-2 px-2.5 rounded-xl bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 text-xs font-extrabold border border-indigo-500/25">07.00 - 19.00</button>
+              <button type="button" onclick="document.getElementById('editCellVal').value='19.00 - 07.00'" class="py-2 px-2.5 rounded-xl bg-violet-500/10 hover:bg-violet-500/20 text-violet-700 dark:text-violet-300 text-xs font-extrabold border border-violet-500/25">19.00 - 07.00</button>`;
+
       const body = `
         ${buildDailyRosterCardHtml(dateStr)}
+        ${limit23 ? `<div class="p-3 rounded-xl bg-amber-500/15 border border-amber-500/35 text-xs text-amber-900 dark:text-amber-200 leading-relaxed">
+          ⚠️ <b>Besok Shift ${esc(empEffMeta.rosterGroup)} masuk Pagi pertama (07:00).</b> Jangan jadwalkan <b>19.00 - 07.00</b>. Batas lembur maksimal jam <b>23:00</b> (pilihan aman: <b>07.00 - 15.00</b>, <b>07.00 - 19.00</b>, atau <b>15.00 - 23.00</b>).
+        </div>` : ''}
         ${swOnDate ? `<div class="p-3 rounded-xl bg-teal-500/10 border border-teal-500/30 text-xs text-teal-800 dark:text-teal-200 flex items-center justify-between gap-2">
           <span>⇄ <b>Tukar Shift Sementara</b> dengan <b>${esc(swOnDate.partner)}</b> (hari ini ikut <b>Shift ${esc(swOnDate.swapToGroup)}</b>).</span>
           <button type="button" onclick="cancelShiftSwap('${esc(swOnDate.key).replace(/'/g, "\\'")}')" class="px-2.5 py-1 rounded-lg bg-rose-500/15 text-rose-600 dark:text-rose-400 font-bold whitespace-nowrap">Batalkan</button>
@@ -5184,8 +5214,7 @@
           <div>
             <label class="block text-xs font-bold uppercase text-slate-600 dark:text-slate-300 mb-1.5">Pilihan Cepat Jadwal / Cuti</label>
             <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              <button type="button" onclick="document.getElementById('editCellVal').value='07.00 - 19.00'" class="py-2 px-2.5 rounded-xl bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 text-xs font-extrabold border border-indigo-500/25">07.00 - 19.00</button>
-              <button type="button" onclick="document.getElementById('editCellVal').value='19.00 - 07.00'" class="py-2 px-2.5 rounded-xl bg-violet-500/10 hover:bg-violet-500/20 text-violet-700 dark:text-violet-300 text-xs font-extrabold border border-violet-500/25">19.00 - 07.00</button>
+              ${quickButtonsHtml}
               <button type="button" onclick="document.getElementById('editCellVal').value='Annual Leave'" class="py-2 px-2.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-700 dark:text-rose-300 text-xs font-extrabold border border-rose-500/25">Annual Leave</button>
               <button type="button" onclick="document.getElementById('editCellVal').value='Sick Leave'" class="py-2 px-2.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-700 dark:text-rose-300 text-xs font-extrabold border border-rose-500/25">Sick Leave</button>
               <button type="button" onclick="document.getElementById('editCellVal').value='Dispensasi Sp.Kep'" class="py-2 px-2.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-700 dark:text-rose-300 text-xs font-extrabold border border-rose-500/25">Dispensasi Sp.Kep</button>
@@ -5249,7 +5278,7 @@
           [...activeGroups, rst.off].forEach(g => {
             mainsByGroup(g).forEach(emp => {
               const k = `${emp.name}||${dateStr}`;
-              if (schedState.cells[k] === '07.00 - 19.00' || schedState.cells[k] === '19.00 - 07.00') {
+              if (schedState.cells[k] === '07.00 - 19.00' || schedState.cells[k] === '19.00 - 07.00' || schedState.cells[k] === '15.00 - 23.00' || schedState.cells[k] === '07.00 - 15.00') {
                 delete schedState.cells[k];
                 ops.push({ type: 'cell', key: k, value: '' });
               }
@@ -5296,8 +5325,19 @@
         const offEmps = mainsByGroup(rst.off);
         const offStatus = getOffDayStatus(dateStr, rst.off);
         if (offStatus.canCallIn && offEmps.length) {
-          setGroupCells(remEmps, remaining === rst.malam ? '19.00 - 07.00' : '07.00 - 19.00');
-          setGroupCells(offEmps, remaining === rst.malam ? '07.00 - 19.00' : '19.00 - 07.00');
+          if (offStatus.nextIsPagiFirst) {
+            // Shift OFF besok masuk Pagi pertama (07:00) -> dilarang 19.00 - 07.00, batas maksimal 23:00
+            if (remaining === rst.pagi) {
+              setGroupCells(remEmps, '07.00 - 19.00');
+              setGroupCells(offEmps, '15.00 - 23.00');
+            } else {
+              setGroupCells(offEmps, '07.00 - 19.00');
+              setGroupCells(remEmps, '19.00 - 07.00');
+            }
+          } else {
+            setGroupCells(remEmps, remaining === rst.malam ? '19.00 - 07.00' : '07.00 - 19.00');
+            setGroupCells(offEmps, remaining === rst.malam ? '07.00 - 19.00' : '19.00 - 07.00');
+          }
         } else {
           // OFF sedang Libur ke-1 pasca Malam -> wajib istirahat -> fallback ke DW (07.00 - 19.00)
           setGroupCells(dwEmps, '07.00 - 19.00');
@@ -5318,6 +5358,24 @@
     async function saveSchedCellEdit(empName, dateStr) {
       const val = document.getElementById('editCellVal').value.trim();
       const task = document.getElementById('editCellTask').value.trim();
+
+      // Validasi: jika karyawan sedang OFF & besok masuk Pagi pertama (07:00), larang lembur lewat 23:00 (mis. 19.00 - 07.00)
+      if (val && !LEAVE_VALUES.includes(val) && isSpanPast2300(val)) {
+        const empObj = (schedState.employees || []).find(e => e.name === empName) || null;
+        const empEffMeta = empObj ? getEmpMetaForDate(empObj, dateStr) : null;
+        if (empEffMeta && ['A','B','C','D'].includes(empEffMeta.rosterGroup)) {
+          const st = getOffDayStatus(dateStr, empEffMeta.rosterGroup);
+          if (st.isOff && st.nextIsPagiFirst) {
+            Swal.fire({
+              icon: 'warning',
+              title: 'Melewati Batas Jam 23:00',
+              text: `${empName} (Shift ${empEffMeta.rosterGroup}) besok masuk Pagi pertama jam 07:00. Jangan jadwalkan "${val}" — gunakan 07.00 - 15.00, 07.00 - 19.00, atau 15.00 - 23.00.`
+            });
+            return;
+          }
+        }
+      }
+
       const key = `${empName}||${dateStr}`;
       const prevVal = schedState.cells[key] || '';
       const ops = [];
