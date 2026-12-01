@@ -4470,18 +4470,26 @@
       const target = normEmpName(emp.name);
       const d = normDateYMD(dateStr);
       let base = { group: emp.group, rosterGroup: emp.rosterGroup || emp.group, role: emp.role, dept: emp.dept };
-      let latest = null;
+      let latestBefore = null;
+      let earliestAfter = null;
       Object.keys(schedState.shiftTransfers || {}).forEach(k => {
         const tr = schedState.shiftTransfers[k];
         if (!tr || !tr.effectiveDate || !tr.toDept) return;
         const namePart = k.split('||')[0];
-        if (normEmpName(namePart) === target && tr.effectiveDate <= d) {
-          if (!latest || tr.effectiveDate > latest.effectiveDate) latest = tr;
+        if (normEmpName(namePart) !== target) return;
+        if (tr.effectiveDate <= d) {
+          if (!latestBefore || tr.effectiveDate > latestBefore.effectiveDate) latestBefore = tr;
+        } else if (tr.fromDept) {
+          if (!earliestAfter || tr.effectiveDate < earliestAfter.effectiveDate) earliestAfter = tr;
         }
       });
-      if (latest) {
-        const m = parsePositionMeta(latest.toDept);
-        base = { group: m.group, rosterGroup: m.rosterGroup || m.group, role: m.role, dept: latest.toDept };
+      if (latestBefore) {
+        const m = parsePositionMeta(latestBefore.toDept);
+        base = { group: m.group, rosterGroup: m.rosterGroup || m.group, role: m.role, dept: latestBefore.toDept };
+      } else if (earliestAfter && earliestAfter.fromDept) {
+        // Tanggal yang dilihat sebelum effectiveDate perpindahan shift -> tampilkan shift lama (fromDept)
+        const m = parsePositionMeta(earliestAfter.fromDept);
+        base = { group: m.group, rosterGroup: m.rosterGroup || m.group, role: m.role, dept: earliestAfter.fromDept };
       }
       // Jika ada Tukar Shift Sementara pada tanggal ini -> override shift hanya di tanggal ini!
       const sw = getSwapForEmpOnDate(emp.name, d);
@@ -4931,12 +4939,12 @@
         const vis = getVisibleDateColumns();
         if (vis.length) {
           syncRosterToVisibleDates(vis);
-          const leftDate = vis[0];
-          const newKey = getShiftFormationKey(leftDate);
+          const refDate = vis[Math.floor(vis.length / 2)];
+          const newKey = getShiftFormationKey(refDate);
           if (newKey !== schedState.activeFormationKey) {
             const wrap = document.getElementById('schedScrollWrap');
             const prevLeft = wrap ? wrap.scrollLeft : 0;
-            renderSchedMatrix(leftDate);
+            renderSchedMatrix(refDate);
             if (wrap) wrap.scrollLeft = prevLeft;
             return;
           }
